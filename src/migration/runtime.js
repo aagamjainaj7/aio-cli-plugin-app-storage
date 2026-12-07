@@ -21,7 +21,10 @@ export const ACTION_MEMORY_MB = 512
 const BUNDLE_URL = new URL('../../dist/migration-action.cjs', import.meta.url)
 
 /**
- * @returns {string} a random, unguessable action name
+ * A new name for every run, so that a run never overwrites or deletes the action of another run in the same namespace
+ * (e.g. two developers, or an action left over from an interrupted run).
+ *
+ * @returns {string} a unique action name
  */
 export function newActionName () {
   return `${ACTION_NAME_PREFIX}${randomBytes(8).toString('hex')}`

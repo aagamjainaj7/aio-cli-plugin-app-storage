@@ -63,12 +63,12 @@ describe('assertUserCanAccessNamespace', () => {
 
   test('not a member', async () => {
     fetchFn.mockResolvedValue(response(200, [{ id: '999' }, null]))
-    await expectError(check(), 403, "not a member of the Developer Console organization that owns '12345-myapp'")
+    await expectError(check(), 403, "not a member of the organization that owns '12345-myapp'")
   })
 
   test.each([['USER'], [undefined]])('member without developer or admin role (%p)', async (role) => {
     fetchFn.mockResolvedValue(response(200, [{ id: '12345', role }]))
-    await expectError(check(), 403, "must be a developer or admin of the Developer Console organization that owns '12345-myapp'")
+    await expectError(check(), 403, "must be a developer or admin of the organization that owns '12345-myapp'")
   })
 
   test('unexpected Console response', async () => {
@@ -81,14 +81,16 @@ describe('assertUserCanAccessNamespace', () => {
     await expectError(check(), 401, 'invalid or expired, please run `aio login`')
   })
 
-  test('Console API error', async () => {
+  test('Console API error: generic message, details only in the cause', async () => {
     fetchFn.mockResolvedValue(response(500, {}))
-    await expectError(check(), 502, 'status 500')
+    await expectError(check(), 502, 'authentication failed')
+    await expect(check()).rejects.toMatchObject({ message: expect.not.stringContaining('500'), cause: new Error('status 500') })
   })
 
-  test('network error', async () => {
-    fetchFn.mockRejectedValue(new Error('ECONNRESET'))
-    await expectError(check(), 502, 'ECONNRESET')
+  test('network error: generic message, details only in the cause', async () => {
+    const networkError = new Error('ECONNRESET')
+    fetchFn.mockRejectedValue(networkError)
+    await expect(check()).rejects.toMatchObject({ status: 502, message: 'authentication failed, please try again later', cause: networkError })
   })
 
   test.each([[undefined], [''], [42]])('missing token %p', async (imsToken) => {

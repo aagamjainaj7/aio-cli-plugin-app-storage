@@ -20,6 +20,7 @@ export const CONSOLE_API = {
 
 // Developer Console roles that can work with the org's projects and their I/O Runtime namespaces
 const ALLOWED_ROLES = ['ADMIN', 'DEVELOPER']
+const AUTH_FAILED = 'authentication failed, please try again later'
 
 // same format as the namespaces supported by @adobe/aio-lib-state v5, the first number is the Developer Console org id
 const NAMESPACE_REGEX = /^(?:development-)?([0-9]{3,10})-[a-z0-9]{1,20}(?:-[a-z0-9]{1,20})?$/
@@ -28,9 +29,10 @@ export class MigrationAuthError extends Error {
   /**
    * @param {string} message message
    * @param {number} status http-like status: 400 bad input, 401 not logged in, 403 not allowed, 502 Console API error
+   * @param {Error} [cause] the underlying error, not shown to the user
    */
-  constructor (message, status) {
-    super(message)
+  constructor (message, status, cause) {
+    super(message, cause && { cause })
     this.name = 'MigrationAuthError'
     this.status = status
   }
@@ -76,23 +78,23 @@ export async function assertUserCanAccessNamespace ({ imsToken, namespace, env, 
       headers: { Authorization: `Bearer ${imsToken}`, 'x-api-key': api.apiKey }
     })
   } catch (e) {
-    throw new MigrationAuthError(`could not verify the user with the Developer Console: ${e.message}`, 502)
+    throw new MigrationAuthError(AUTH_FAILED, 502, e)
   }
   if (res.status === 401 || res.status === 403) {
     throw new MigrationAuthError('the user access token is invalid or expired, please run `aio login`', 401)
   }
   if (!res.ok) {
-    throw new MigrationAuthError(`could not verify the user with the Developer Console (status ${res.status})`, 502)
+    throw new MigrationAuthError(AUTH_FAILED, 502, new Error(`status ${res.status}`))
   }
   const orgs = await res.json()
   const org = Array.isArray(orgs) && orgs.find(o => String(o?.id) === orgId)
   if (!org) {
     throw new MigrationAuthError(
-      `the logged in user is not a member of the Developer Console organization that owns '${namespace}'`, 403)
+      `the logged in user is not a member of the organization that owns '${namespace}'`, 403)
   }
   if (!ALLOWED_ROLES.includes(String(org.role).toUpperCase())) {
     throw new MigrationAuthError(
-      `the logged in user must be a developer or admin of the Developer Console organization that owns '${namespace}'`, 403)
+      `the logged in user must be a developer or admin of the organization that owns '${namespace}'`, 403)
   }
   return { orgId }
 }
