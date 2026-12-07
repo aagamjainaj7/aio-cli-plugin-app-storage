@@ -40,6 +40,13 @@ describe('assertUserCanAccessNamespace', () => {
     expect(error.status).toBe(status)
     expect(error.message).toEqual(expect.stringContaining(message))
   }
+  // every authentication failure has the same message, the reason is only in the cause
+  const authFailed = (status, reason) => ({
+    name: 'MigrationAuthError',
+    status,
+    message: 'authentication failed',
+    cause: expect.objectContaining({ message: expect.stringContaining(reason) })
+  })
 
   beforeEach(() => {
     fetchFn.mockReset()
@@ -63,38 +70,36 @@ describe('assertUserCanAccessNamespace', () => {
 
   test('not a member', async () => {
     fetchFn.mockResolvedValue(response(200, [{ id: '999' }, null]))
-    await expectError(check(), 403, "not a member of the organization that owns '12345-myapp'")
+    await expect(check()).rejects.toMatchObject(authFailed(403, 'not a member'))
   })
 
   test.each([['USER'], [undefined]])('member without developer or admin role (%p)', async (role) => {
     fetchFn.mockResolvedValue(response(200, [{ id: '12345', role }]))
-    await expectError(check(), 403, "must be a developer or admin of the organization that owns '12345-myapp'")
+    await expect(check()).rejects.toMatchObject(authFailed(403, 'role not allowed'))
   })
 
   test('unexpected Console response', async () => {
     fetchFn.mockResolvedValue(response(200, { not: 'a list' }))
-    await expectError(check(), 403, 'not a member')
+    await expect(check()).rejects.toMatchObject(authFailed(403, 'not a member'))
   })
 
   test.each([[401], [403]])('invalid token (%p)', async (status) => {
     fetchFn.mockResolvedValue(response(status, {}))
-    await expectError(check(), 401, 'invalid or expired, please run `aio login`')
+    await expect(check()).rejects.toMatchObject(authFailed(401, `invalid token, status ${status}`))
   })
 
-  test('Console API error: generic message, details only in the cause', async () => {
+  test('Console API error', async () => {
     fetchFn.mockResolvedValue(response(500, {}))
-    await expectError(check(), 502, 'authentication failed')
-    await expect(check()).rejects.toMatchObject({ message: expect.not.stringContaining('500'), cause: new Error('status 500') })
+    await expect(check()).rejects.toMatchObject(authFailed(502, 'status 500'))
   })
 
-  test('network error: generic message, details only in the cause', async () => {
-    const networkError = new Error('ECONNRESET')
-    fetchFn.mockRejectedValue(networkError)
-    await expect(check()).rejects.toMatchObject({ status: 502, message: 'authentication failed, please try again later', cause: networkError })
+  test('network error', async () => {
+    fetchFn.mockRejectedValue(new Error('ECONNRESET'))
+    await expect(check()).rejects.toMatchObject(authFailed(502, 'ECONNRESET'))
   })
 
   test.each([[undefined], [''], [42]])('missing token %p', async (imsToken) => {
-    await expectError(check({ imsToken }), 401, 'please run `aio login`')
+    await expect(check({ imsToken })).rejects.toMatchObject(authFailed(401, 'no user access token'))
     expect(fetchFn).not.toHaveBeenCalled()
   })
 

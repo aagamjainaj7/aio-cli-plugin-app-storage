@@ -20,7 +20,8 @@ export const CONSOLE_API = {
 
 // Developer Console roles that can work with the org's projects and their I/O Runtime namespaces
 const ALLOWED_ROLES = ['ADMIN', 'DEVELOPER']
-const AUTH_FAILED = 'authentication failed, please try again later'
+// the same message for every authentication failure, the reason is only kept in `cause`
+const AUTH_FAILED = 'authentication failed'
 
 // same format as the namespaces supported by @adobe/aio-lib-state v5, the first number is the Developer Console org id
 const NAMESPACE_REGEX = /^(?:development-)?([0-9]{3,10})-[a-z0-9]{1,20}(?:-[a-z0-9]{1,20})?$/
@@ -61,7 +62,7 @@ export function getNamespaceOrgId (namespace) {
  */
 export async function assertUserCanAccessNamespace ({ imsToken, namespace, env, fetchFn = fetch }) {
   if (typeof imsToken !== 'string' || imsToken.length === 0) {
-    throw new MigrationAuthError('a user access token is required, please run `aio login`', 401)
+    throw new MigrationAuthError(AUTH_FAILED, 401, new Error('no user access token'))
   }
   const orgId = getNamespaceOrgId(namespace)
   if (!orgId) {
@@ -81,7 +82,7 @@ export async function assertUserCanAccessNamespace ({ imsToken, namespace, env, 
     throw new MigrationAuthError(AUTH_FAILED, 502, e)
   }
   if (res.status === 401 || res.status === 403) {
-    throw new MigrationAuthError('the user access token is invalid or expired, please run `aio login`', 401)
+    throw new MigrationAuthError(AUTH_FAILED, 401, new Error(`invalid token, status ${res.status}`))
   }
   if (!res.ok) {
     throw new MigrationAuthError(AUTH_FAILED, 502, new Error(`status ${res.status}`))
@@ -89,12 +90,10 @@ export async function assertUserCanAccessNamespace ({ imsToken, namespace, env, 
   const orgs = await res.json()
   const org = Array.isArray(orgs) && orgs.find(o => String(o?.id) === orgId)
   if (!org) {
-    throw new MigrationAuthError(
-      `the logged in user is not a member of the organization that owns '${namespace}'`, 403)
+    throw new MigrationAuthError(AUTH_FAILED, 403, new Error('not a member of the org'))
   }
   if (!ALLOWED_ROLES.includes(String(org.role).toUpperCase())) {
-    throw new MigrationAuthError(
-      `the logged in user must be a developer or admin of the organization that owns '${namespace}'`, 403)
+    throw new MigrationAuthError(AUTH_FAILED, 403, new Error(`role not allowed: ${org.role}`))
   }
   return { orgId }
 }
