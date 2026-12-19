@@ -13,19 +13,20 @@ import { expect, jest } from '@jest/globals'
 
 const mockReadFile = jest.fn()
 jest.unstable_mockModule('node:fs/promises', () => ({ readFile: mockReadFile }))
-let RuntimeClient, buildActionCode, newActionName, ACTION_NAME_PREFIX
+let RuntimeClient, buildActionCode, getActionLock
 beforeAll(async () => {
   // eslint-disable-next-line node/no-unsupported-features/es-syntax
-  ({ RuntimeClient, buildActionCode, newActionName, ACTION_NAME_PREFIX } = await import('../../src/migration/runtime.js'))
+  ({ RuntimeClient, buildActionCode, getActionLock } = await import('../../src/migration/runtime.js'))
 })
 
 const response = (status, body) => ({ status, ok: status >= 200 && status < 300, text: async () => body })
 
-describe('newActionName', () => {
-  test('random', () => {
-    const a = newActionName()
-    expect(a).toMatch(new RegExp(`^${ACTION_NAME_PREFIX}[0-9a-f]{16}$`))
-    expect(newActionName()).not.toEqual(a)
+describe('getActionLock', () => {
+  test('reads the lock annotation, {} if there is none', () => {
+    const lock = { runId: 'r1', startedAt: 1, expiresAt: 2 }
+    expect(getActionLock({ annotations: [{ key: 'web-export', value: false }, { key: 'migration-lock', value: lock }] })).toEqual(lock)
+    expect(getActionLock({ annotations: [{ key: 'web-export', value: false }] })).toEqual({})
+    expect(getActionLock({})).toEqual({})
   })
 })
 
@@ -84,6 +85,22 @@ describe('RuntimeClient', () => {
     expect(body.exec).toEqual({ kind: 'nodejs:20', code: 'CODE' })
     expect(body.limits).toEqual({ timeout: 1000, memory: 512 })
     expect(body.annotations).toContainEqual({ key: 'web-export', value: false })
+    expect(body.annotations).toContainEqual({ key: 'migration-lock', value: {} })
+  })
+
+  test('createAction: stores the lock', async () => {
+    fetchFn.mockResolvedValue(response(200, '{}'))
+    await client.createAction('a', 'CODE', 1000, { runId: 'r1', startedAt: 1, expiresAt: 2 })
+    const body = JSON.parse(fetchFn.mock.calls[0][1].body)
+    expect(body.annotations).toContainEqual({ key: 'migration-lock', value: { runId: 'r1', startedAt: 1, expiresAt: 2 } })
+  })
+
+  test('getAction: without code, null if it does not exist', async () => {
+    fetchFn.mockResolvedValueOnce(response(200, '{"name":"a","annotations":[]}'))
+    await expect(client.getAction('a')).resolves.toEqual({ name: 'a', annotations: [] })
+    expect(fetchFn).toHaveBeenLastCalledWith(`${BASE}/actions/a?code=false`, expect.objectContaining({ method: 'GET' }))
+    fetchFn.mockResolvedValueOnce(response(404, ''))
+    await expect(client.getAction('a')).resolves.toBeNull()
   })
 
   test('invoke: non-blocking', async () => {

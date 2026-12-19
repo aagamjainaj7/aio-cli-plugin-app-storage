@@ -11,23 +11,23 @@ governing permissions and limitations under the License.
 */
 
 import { readFile } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
 
 export const DEFAULT_APIHOST = 'https://adobeioruntime.net'
-export const ACTION_NAME_PREFIX = 'aio-state-migrate-'
+// one fixed name per namespace: only one migration can run at a time (the action is created with overwrite=false)
+export const MIGRATION_ACTION_NAME = 'aio-state-migrate'
+const LOCK_ANNOTATION = 'migration-lock'
 export const ACTION_KIND = 'nodejs:20'
 export const ACTION_MEMORY_MB = 512
 
 const BUNDLE_URL = new URL('../../dist/migration-action.cjs', import.meta.url)
 
 /**
- * A new name for every run, so that a run never overwrites or deletes the action of another run in the same namespace
- * (e.g. two developers, or an action left over from an interrupted run).
- *
- * @returns {string} a unique action name
+ * @param {object} action an action returned by {@link RuntimeClient#getAction}
+ * @returns {{runId?: string, startedAt?: number, expiresAt?: number}} the lock info set by createAction, `{}` if none
  */
-export function newActionName () {
-  return `${ACTION_NAME_PREFIX}${randomBytes(8).toString('hex')}`
+export function getActionLock (action) {
+  const annotation = (action.annotations || []).find(a => a.key === LOCK_ANNOTATION)
+  return annotation?.value || {}
 }
 
 /**
@@ -107,22 +107,32 @@ export class RuntimeClient {
   }
 
   /**
-   * Creates a non-web action, it can only be invoked with the namespace auth.
+   * Creates a non-web action, it can only be invoked with the namespace auth. Fails with status 409 if it exists.
    *
    * @param {string} name action name
    * @param {string} code action code
    * @param {number} timeoutMs action timeout
+   * @param {object} [lock] stored with the action, see getActionLock: `runId`, `startedAt`, `expiresAt`
    * @returns {Promise<object>} the action
    */
-  createAction (name, code, timeoutMs) {
+  createAction (name, code, timeoutMs, lock = {}) {
     return this.request('PUT', `actions/${name}?overwrite=false`, {
       exec: { kind: ACTION_KIND, code },
       limits: { timeout: timeoutMs, memory: ACTION_MEMORY_MB },
       annotations: [
         { key: 'web-export', value: false },
-        { key: 'description', value: 'temporary action of `aio app state migrate`, safe to delete' }
+        { key: 'description', value: 'temporary action of `aio app state migrate`, safe to delete' },
+        { key: LOCK_ANNOTATION, value: lock }
       ]
     })
+  }
+
+  /**
+   * @param {string} name action name
+   * @returns {Promise<object|null>} the action without its code, null if it doesn't exist
+   */
+  getAction (name) {
+    return this.request('GET', `actions/${name}?code=false`)
   }
 
   /**
